@@ -418,13 +418,12 @@ func Run(cmd []string, cfg RunConfig, handle string, p Pinger) int {
 		body = bytes.NewReader(b.Bytes())
 	case *RingBuffer:
 		if b.Wrapped() {
+			truncationMsg := "\n[%s] Output truncated from %s to last %s bytes."
 			written := toSI(b.Written())
-			retained := toSI(b.Cap())
-			fmt.Fprintf(bw, "\n[%s] Output truncated from %s to last %s bytes.", Name, written, retained)
-			// We write the truncation warning to ring buffer as
-			// well. It generally costs about 60 bytes. It's not
-			// strictly accurate to say contents above this message
-			// are the last N bytes.
+			// Measure the message length using a representative placeholder for the SI byte count.
+			msgLen := len(fmt.Sprintf(truncationMsg, Name, written, "9.99K"))
+			retained := toSI(max(0, b.Cap()-msgLen))
+			fmt.Fprintf(bw, truncationMsg, Name, written, retained)
 		}
 		body = b
 	default:
