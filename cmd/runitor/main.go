@@ -348,11 +348,13 @@ func main() {
 // Run function runs the cmd line, tees its output to terminal & ping body as
 // configured in cfg and pings the monitoring API to signal start, and then
 // success or failure of execution. Returns the exit code from the ran command
-// unless execution has failed, in such case 1 is returned.
+// unless execution or ping delivery has failed, in which case 1 is returned.
+// A nonzero command exit code takes precedence over a ping delivery failure.
 func Run(cmd []string, cfg RunConfig, handle string, p Pinger) int {
 	var (
-		params PingParams
-		err    error
+		params     PingParams
+		err        error
+		pingFailed bool
 	)
 
 	if !cfg.NoRunId {
@@ -367,6 +369,7 @@ func Run(cmd []string, cfg RunConfig, handle string, p Pinger) int {
 		icfg, err := p.PingStart(handle, params)
 		if err != nil {
 			log.Print("Ping(start): ", err)
+			pingFailed = true
 		} else if instanceLimit, ok := icfg.PingBodyLimit.Get(); ok {
 			if cfg.PingBodyLimitIsExplicit {
 				// Command line flag `-ping-body-limit` was used and
@@ -475,6 +478,10 @@ func Run(cmd []string, cfg RunConfig, handle string, p Pinger) int {
 
 	if err != nil {
 		log.Printf("Ping(%s): %v\n", ping.String(), err)
+		pingFailed = true
+	}
+	if pingFailed && exitCode == 0 {
+		return 1
 	}
 
 	return exitCode

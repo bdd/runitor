@@ -111,6 +111,12 @@ command right away and reset the interval.
 
 ### Preventing Overlapping Runs
 
+Runitor returns the command's exit status. If the command succeeds but a start
+or result ping cannot be delivered after retries, runitor returns 1 and logs the
+delivery error. This allows cron to report monitoring failures even when it is
+configured to send mail only for unsuccessful jobs. A failed start ping does
+not prevent the command from running or its result from being reported.
+
 Pass `-pidfile PATH` to prevent concurrent execution. At startup runitor
 takes an exclusive OS-level lock on the file, writes its PID into it, and
 holds both until it exits. If another live runitor already holds the file,
