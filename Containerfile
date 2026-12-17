@@ -1,5 +1,5 @@
 ARG BUILDER_IMG=docker.io/library/alpine:latest
-ARG RUNTIME_IMG
+ARG RUNTIME_IMG=undefined
 
 FROM --platform=${BUILDPLATFORM} ${BUILDER_IMG} AS build
 ARG RELBUILD
@@ -9,7 +9,7 @@ RUN apk add bash coreutils curl jq openssh-keygen
 COPY scripts/dlrel scripts/verify /usr/local/bin/
 RUN DOWNLOAD_DIR=/tmp/rel dlrel ${RELBUILD} ${TARGETOS} ${TARGETARCH}
 
-FROM --platform=${TARGETPLATFORM} ${RUNTIME_IMG}
+FROM ${RUNTIME_IMG}
 ARG RELEASE
 ARG RELBUILD
 ARG TARGETOS
