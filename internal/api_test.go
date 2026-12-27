@@ -531,3 +531,100 @@ func TestResubmitRingBufferBody(t *testing.T) {
 		t.Fatalf("ping request succeeded, but redirect target was never called")
 	}
 }
+
+// timeoutError is a transport error that APIClient treats as retriable.
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "i/o timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
+
+// Tests if errors returned from failed pings keep the check's secret (ping key
+// or check UUID) out of the logged URL, while the rest of the URL is kept.
+func TestPingErrorRedactsSecret(t *testing.T) {
+	t.Parallel()
+
+	var (
+		errRefused = errors.New("connection refused")
+		errTimeout = timeoutError{}
+	)
+
+	tests := []struct {
+		name    string
+		handle  string
+		secret  string
+		cause   error
+		retries uint
+		wantErr error
+		wantURL string
+	}{
+		{
+			name:    "slug",
+			handle:  "FAKEKEY123/demo-slug",
+			secret:  "FAKEKEY123",
+			cause:   errRefused,
+			wantURL: "https://example.com/ping/<redacted>/demo-slug/start?rid=" + TestRunId,
+		},
+		{
+			name:    "slug retried",
+			handle:  "FAKEKEY123/demo-slug",
+			secret:  "FAKEKEY123",
+			cause:   errTimeout,
+			retries: 1,
+			wantErr: ErrMaxTries,
+			wantURL: "https://example.com/ping/<redacted>/demo-slug/start?rid=" + TestRunId,
+		},
+		{
+			name:    "uuid",
+			handle:  "11111111-2222-4333-8444-555555555555",
+			secret:  "11111111-2222-4333-8444-555555555555",
+			cause:   errRefused,
+			wantURL: "https://example.com/ping/<redacted>/start?rid=" + TestRunId,
+		},
+		{
+			name:    "uuid retried",
+			handle:  "11111111-2222-4333-8444-555555555555",
+			secret:  "11111111-2222-4333-8444-555555555555",
+			cause:   errTimeout,
+			retries: 1,
+			wantErr: ErrMaxTries,
+			wantURL: "https://example.com/ping/<redacted>/start?rid=" + TestRunId,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			transport := responseTransport(func(req *http.Request) (*http.Response, error) {
+				return nil, tt.cause
+			})
+			c := &APIClient{
+				BaseURL: "https://example.com/ping",
+				Client:  &http.Client{Transport: transport},
+				Retries: tt.retries,
+				Backoff: time.Nanosecond,
+			}
+
+			_, err := c.PingStart(tt.handle, TestPingParamsWithRID)
+			if err == nil {
+				t.Fatal("expected PingStart to fail")
+			}
+
+			msg := err.Error()
+			if strings.Contains(msg, tt.secret) {
+				t.Errorf("error leaks the secret: %q", msg)
+			}
+			if !strings.Contains(msg, tt.wantURL) {
+				t.Errorf("error = %q, want it to contain URL %q", msg, tt.wantURL)
+			}
+			// Exhausted retries report the last error as text only.
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Errorf("error = %v, want %v", err, tt.wantErr)
+				}
+			} else if !errors.Is(err, tt.cause) {
+				t.Errorf("error = %v, want it to wrap %v", err, tt.cause)
+			}
+		})
+	}
+}

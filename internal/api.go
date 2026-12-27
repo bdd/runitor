@@ -17,6 +17,7 @@ import (
 	urlpkg "net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -27,6 +28,9 @@ const (
 	DefaultTimeout = 5 * time.Second
 	// Default number of retries.
 	DefaultRetries = 2
+	// Placeholder shown in place of the check's secret (ping key or check
+	// UUID) in logged URLs.
+	redactedPlaceholder = "<redacted>"
 	// Header to relay instance's ping body limit.
 	PingBodyLimitHeader = "Ping-Body-Limit"
 )
@@ -135,9 +139,31 @@ func (c *InstanceConfig) FromResponse(resp *http.Response) {
 // User-Agent:
 // If c.UserAgent is not empty, it overrides http.Client's default header.
 func (c *APIClient) Post(url, contentType string, body io.ReadSeeker) (resp *http.Response, err error) {
+	return c.post(url, "", contentType, body)
+}
+
+// redactURLError masks secret in the URL of the *url.Error err wraps, if any.
+// The URL in such errors is the request URL verbatim, which includes the ping
+// key or check UUID when it ends up in a log.
+func redactURLError(err error, secret string) error {
+	var uerr *urlpkg.Error
+	if secret == "" || !errors.As(err, &uerr) {
+		return err
+	}
+
+	// The secret is a path element of the URL.
+	uerr.URL = strings.ReplaceAll(uerr.URL, "/"+secret, "/"+redactedPlaceholder)
+
+	return err
+}
+
+// post implements Post. It masks a non-empty secret in the URL of the
+// *url.Error it returns, before the error is logged or wrapped into
+// ErrMaxTries.
+func (c *APIClient) post(url, secret, contentType string, body io.ReadSeeker) (resp *http.Response, err error) {
 	req, err := http.NewRequest("POST", url, body)
 	if err != nil {
-		return nil, err
+		return nil, redactURLError(err, secret)
 	}
 
 	// net.http.NewRequestWithContext automatically sets the content-length
@@ -198,6 +224,8 @@ Try:
 	tries++
 	resp, err = c.Do(req)
 	if err != nil {
+		err = redactURLError(err, secret)
+
 		// Retry timeout and temporary kind of errors
 		var uerr *urlpkg.Error
 		if errors.As(err, &uerr) && (uerr.Timeout() || uerr.Temporary()) {
@@ -276,7 +304,11 @@ func (c *APIClient) ping(handle string, params PingParams, typePath string, body
 		u.RawQuery = q.Encode()
 	}
 
-	resp, err := c.Post(u.String(), "text/plain", body)
+	// The handle is either a check UUID or a project ping key followed by the
+	// check slug. Only the first element is a secret.
+	secret, _, _ := strings.Cut(handle, "/")
+
+	resp, err := c.post(u.String(), secret, "text/plain", body)
 	if resp != nil {
 		defer resp.Body.Close()
 	}
