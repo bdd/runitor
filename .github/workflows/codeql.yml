@@ -27,7 +27,7 @@ jobs:
         languages: go
 
     - name: Autobuild
-      uses: github/codeql-action/autobuild@0b21cf2492b6b02c465a3e5d7c473717ad7721ba
+      uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
 
     - name: Perform CodeQL Analysis
       uses: github/codeql-action/analyze@0b21cf2492b6b02c465a3e5d7c473717ad7721ba
